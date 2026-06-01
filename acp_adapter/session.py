@@ -576,16 +576,12 @@ class SessionManager:
         from run_agent import AIAgent
         from hermes_cli.config import load_config
         from hermes_cli.runtime_provider import resolve_runtime_provider
+        from hermes_cli.surface_routing import resolve_surface_model_config
 
         config = load_config()
-        model_cfg = config.get("model")
-        default_model = ""
-        config_provider = None
-        if isinstance(model_cfg, dict):
-            default_model = str(model_cfg.get("default") or default_model)
-            config_provider = model_cfg.get("provider")
-        elif isinstance(model_cfg, str) and model_cfg.strip():
-            default_model = model_cfg.strip()
+        model_cfg = resolve_surface_model_config(config, "acp")
+        default_model = str(model_cfg.get("default") or model_cfg.get("model") or "")
+        config_provider = model_cfg.get("provider")
 
         configured_mcp_servers = [
             name
@@ -606,11 +602,16 @@ class SessionManager:
         }
 
         try:
-            runtime = resolve_runtime_provider(requested=requested_provider or config_provider)
+            runtime = resolve_runtime_provider(
+                requested=requested_provider or config_provider,
+                explicit_base_url=base_url or model_cfg.get("base_url") or None,
+                explicit_api_key=model_cfg.get("api_key") or None,
+                target_model=(model or default_model) or None,
+            )
             kwargs.update(
                 {
                     "provider": runtime.get("provider"),
-                    "api_mode": api_mode or runtime.get("api_mode"),
+                    "api_mode": api_mode or model_cfg.get("api_mode") or runtime.get("api_mode"),
                     "base_url": base_url or runtime.get("base_url"),
                     "api_key": runtime.get("api_key"),
                     "command": runtime.get("command"),

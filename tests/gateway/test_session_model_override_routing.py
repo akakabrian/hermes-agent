@@ -219,6 +219,64 @@ fallback_providers:
     assert runtime_kwargs["api_key"] == "sk-openrouter"
 
 
+def test_gateway_surface_model_default_uses_platform_runtime(monkeypatch):
+    monkeypatch.setattr(
+        gateway_run,
+        "_load_gateway_config",
+        lambda: {
+            "model": {"provider": "deepseek", "default": "deepseek-v4-flash"},
+            "models_by_platform": {
+                "telegram": {"provider": "openrouter", "model": "openrouter/pareto-code"}
+            },
+        },
+    )
+    monkeypatch.setattr(
+        gateway_run,
+        "_resolve_runtime_agent_kwargs",
+        lambda: {
+            "api_key": "deepseek-key",
+            "base_url": "https://api.deepseek.com/v1",
+            "provider": "deepseek",
+            "api_mode": "chat_completions",
+            "command": None,
+            "args": [],
+            "credential_pool": None,
+        },
+    )
+
+    def fake_resolve_runtime_provider(
+        *,
+        requested=None,
+        explicit_api_key=None,
+        explicit_base_url=None,
+        target_model=None,
+    ):
+        assert requested == "openrouter"
+        assert target_model == "openrouter/pareto-code"
+        return {
+            "api_key": "or-key",
+            "base_url": "https://openrouter.ai/api/v1",
+            "provider": "openrouter",
+            "api_mode": "chat_completions",
+            "command": None,
+            "args": [],
+            "credential_pool": None,
+        }
+
+    import hermes_cli.runtime_provider as runtime_provider
+
+    monkeypatch.setattr(runtime_provider, "resolve_runtime_provider", fake_resolve_runtime_provider)
+
+    runner = _make_runner()
+    model, runtime_kwargs = runner._resolve_session_agent_runtime(
+        source=SessionSource(platform=Platform.TELEGRAM, user_id="u", chat_id="c"),
+    )
+
+    assert model == "openrouter/pareto-code"
+    assert runtime_kwargs["provider"] == "openrouter"
+    assert runtime_kwargs["api_key"] == "or-key"
+
+
 def test_gateway_auth_fallback_resolves_key_env_for_custom_provider(tmp_path, monkeypatch):
     """Auth-failure fallback should honor key_env/api_key_env custom-endpoint hints."""
     config = tmp_path / "config.yaml"
@@ -260,4 +318,3 @@ fallback_providers:
     assert runtime_kwargs["api_key"] == "env-secret"
     assert runtime_kwargs["base_url"] == "https://fallback.example/v1"
     assert runtime_kwargs["model"] == "fallback-model"
-

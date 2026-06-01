@@ -672,6 +672,10 @@ def _ensure_hermes_home_managed(home: Path):
 
 DEFAULT_CONFIG = {
     "model": "",
+    # Optional per-entry-point model defaults. Values may be strings or model
+    # config dicts with provider/default/model/base_url/api_key/api_mode.
+    # Example: {"telegram": "deepseek-v4-flash", "tui": {"provider": "anthropic", "model": "claude-sonnet-4"}}
+    "models_by_platform": {},
     "providers": {},
     "fallback_providers": [],
     "credential_pool_strategies": {},

@@ -1459,7 +1459,7 @@ def _load_gateway_runtime_config() -> dict:
     return expanded if isinstance(expanded, dict) else {}
 
 
-def _resolve_gateway_model(config: dict | None = None) -> str:
+def _resolve_gateway_model(config: dict | None = None, platform: str | None = None) -> str:
     """Read model from config.yaml — single source of truth.
 
     Without this, temporary AIAgent instances (e.g. /compress) fall
@@ -1467,6 +1467,15 @@ def _resolve_gateway_model(config: dict | None = None) -> str:
     openai-codex.
     """
     cfg = config if config is not None else _load_gateway_config()
+    if platform:
+        try:
+            from hermes_cli.surface_routing import resolve_surface_model
+
+            surface_model = resolve_surface_model(cfg, platform)
+            if surface_model:
+                return surface_model
+        except Exception:
+            pass
     model_cfg = cfg.get("model", {})
     if isinstance(model_cfg, str):
         return model_cfg
@@ -2436,7 +2445,32 @@ class GatewayRunner:
             except Exception:
                 resolved_session_key = None
 
-        model = _resolve_gateway_model(user_config)
+        platform_key = None
+        if source is not None and getattr(source, "platform", None) is not None:
+            platform_key = getattr(source.platform, "value", None) or str(source.platform)
+        try:
+            model = _resolve_gateway_model(user_config, platform=platform_key)
+        except TypeError:
+            # Some tests monkeypatch the historical one-argument helper.
+            model = _resolve_gateway_model(user_config)
+            if platform_key:
+                try:
+                    from hermes_cli.surface_routing import resolve_surface_model
+
+                    model = resolve_surface_model(user_config or _load_gateway_config(), platform_key) or model
+                except Exception:
+                    pass
+        surface_model_cfg = {}
+        if platform_key:
+            try:
+                from hermes_cli.surface_routing import resolve_surface_model_config
+
+                surface_model_cfg = resolve_surface_model_config(
+                    user_config or _load_gateway_config(),
+                    platform_key,
+                )
+            except Exception:
+                surface_model_cfg = {}
         override = self._session_model_overrides.get(resolved_session_key) if resolved_session_key else None
         if override:
             override_model = override.get("model", model)
@@ -2467,6 +2501,37 @@ class GatewayRunner:
             )
 
         runtime_kwargs = _resolve_runtime_agent_kwargs()
+        if surface_model_cfg:
+            surface_provider = str(surface_model_cfg.get("provider") or "").strip()
+            surface_base_url = str(surface_model_cfg.get("base_url") or "").strip()
+            surface_api_key = surface_model_cfg.get("api_key")
+            surface_api_mode = str(surface_model_cfg.get("api_mode") or "").strip()
+            if surface_provider or surface_base_url or surface_api_key or surface_api_mode:
+                try:
+                    from hermes_cli.runtime_provider import resolve_runtime_provider
+
+                    surface_runtime = resolve_runtime_provider(
+                        requested=surface_provider or runtime_kwargs.get("provider"),
+                        explicit_api_key=surface_api_key or None,
+                        explicit_base_url=surface_base_url or None,
+                        target_model=model or None,
+                    )
+                    runtime_kwargs.update({
+                        "api_key": surface_runtime.get("api_key"),
+                        "base_url": surface_runtime.get("base_url"),
+                        "provider": surface_runtime.get("provider"),
+                        "api_mode": surface_api_mode or surface_runtime.get("api_mode"),
+                        "command": surface_runtime.get("command"),
+                        "args": list(surface_runtime.get("args") or []),
+                        "credential_pool": surface_runtime.get("credential_pool"),
+                    })
+                except Exception:
+                    logger.debug(
+                        "Surface runtime override failed for platform=%s model=%s",
+                        platform_key,
+                        model,
+                        exc_info=True,
+                    )
         runtime_model = runtime_kwargs.pop("model", None)
         if runtime_model:
             logger.info(

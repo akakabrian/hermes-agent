@@ -863,9 +863,18 @@ def _resolve_model() -> str:
     ).strip()
     if env:
         return env
-    m = _load_cfg().get("model", "")
+    cfg = _load_cfg()
+    try:
+        from hermes_cli.surface_routing import resolve_surface_model
+
+        surface_model = resolve_surface_model(cfg, "tui")
+        if surface_model:
+            return surface_model
+    except Exception:
+        pass
+    m = cfg.get("model", "")
     if isinstance(m, dict):
-        return str(m.get("default", "") or "").strip()
+        return str(m.get("default", "") or m.get("model", "") or "").strip()
     if isinstance(m, str) and m:
         return m.strip()
     return "anthropic/claude-sonnet-4"
@@ -876,6 +885,16 @@ def _resolve_startup_runtime() -> tuple[str, str | None]:
     explicit_provider = os.environ.get("HERMES_TUI_PROVIDER", "").strip()
     if explicit_provider:
         return model, explicit_provider
+
+    try:
+        from hermes_cli.surface_routing import resolve_surface_model_config
+
+        surface_cfg = resolve_surface_model_config(_load_cfg(), "tui")
+        surface_provider = str(surface_cfg.get("provider") or "").strip()
+        if surface_provider:
+            return model, surface_provider
+    except Exception:
+        pass
 
     explicit_model = (
         os.environ.get("HERMES_MODEL", "")
@@ -2282,9 +2301,17 @@ def _make_agent(sid: str, key: str, session_id: str | None = None):
                 part for part in (system_prompt, skills_prompt) if part
             ).strip()
     model, requested_provider = _resolve_startup_runtime()
+    try:
+        from hermes_cli.surface_routing import resolve_surface_model_config
+
+        surface_model_cfg = resolve_surface_model_config(cfg, "tui")
+    except Exception:
+        surface_model_cfg = {}
     runtime = resolve_runtime_provider(
         requested=requested_provider,
         target_model=model or None,
+        explicit_api_key=(surface_model_cfg.get("api_key") or None) if isinstance(surface_model_cfg, dict) else None,
+        explicit_base_url=(surface_model_cfg.get("base_url") or None) if isinstance(surface_model_cfg, dict) else None,
     )
     return AIAgent(
         model=model,
@@ -2292,7 +2319,7 @@ def _make_agent(sid: str, key: str, session_id: str | None = None):
         provider=runtime.get("provider"),
         base_url=runtime.get("base_url"),
         api_key=runtime.get("api_key"),
-        api_mode=runtime.get("api_mode"),
+        api_mode=(surface_model_cfg.get("api_mode") or runtime.get("api_mode")) if isinstance(surface_model_cfg, dict) else runtime.get("api_mode"),
         acp_command=runtime.get("command"),
         acp_args=runtime.get("args"),
         credential_pool=runtime.get("credential_pool"),

@@ -3034,7 +3034,9 @@ class HermesCLI:
         # LLM_MODEL/OPENAI_MODEL env vars are NOT checked — config.yaml is
         # authoritative.  This avoids conflicts in multi-agent setups where
         # env vars would stomp each other.
-        _model_config = CLI_CONFIG.get("model", {})
+        from hermes_cli.surface_routing import resolve_surface_model_config
+
+        _model_config = resolve_surface_model_config(CLI_CONFIG, "cli")
         _config_model = (_model_config.get("default") or _model_config.get("model") or "") if isinstance(_model_config, dict) else (_model_config or "")
         _DEFAULT_CONFIG_MODEL = ""
         self.model = model or _config_model or _DEFAULT_CONFIG_MODEL
@@ -3056,13 +3058,13 @@ class HermesCLI:
             not _config_model or _config_model == _DEFAULT_CONFIG_MODEL
         )
 
-        self._explicit_api_key = api_key
-        self._explicit_base_url = base_url
+        self._explicit_api_key = api_key or (_model_config.get("api_key") if isinstance(_model_config, dict) else None)
+        self._explicit_base_url = base_url or (_model_config.get("base_url") if isinstance(_model_config, dict) else None)
 
         # Provider selection is resolved lazily at use-time via _ensure_runtime_credentials().
         self.requested_provider = (
             provider
-            or CLI_CONFIG["model"].get("provider")
+            or (_model_config.get("provider") if isinstance(_model_config, dict) else None)
             or os.getenv("HERMES_INFERENCE_PROVIDER")
             or "auto"
         )
@@ -3073,16 +3075,16 @@ class HermesCLI:
         self.acp_args: list[str] = []
         self.base_url = (
             base_url
-            or CLI_CONFIG["model"].get("base_url", "")
+            or (_model_config.get("base_url", "") if isinstance(_model_config, dict) else "")
             or os.getenv("OPENROUTER_BASE_URL", "")
         ) or None
         # Match key to resolved base_url: OpenRouter URL → prefer OPENROUTER_API_KEY,
         # custom endpoint → prefer OPENAI_API_KEY (issue #560).
         # Note: _ensure_runtime_credentials() re-resolves this before first use.
         if self.base_url and base_url_host_matches(self.base_url, "openrouter.ai"):
-            self.api_key = api_key or os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
+            self.api_key = self._explicit_api_key or os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
         else:
-            self.api_key = api_key or os.getenv("OPENAI_API_KEY") or os.getenv("OPENROUTER_API_KEY")
+            self.api_key = self._explicit_api_key or os.getenv("OPENAI_API_KEY") or os.getenv("OPENROUTER_API_KEY")
         # Max turns priority: CLI arg > config file > env var > default
         if max_turns is not None:  # CLI arg was explicitly set
             self.max_turns = max_turns
@@ -4671,6 +4673,7 @@ class HermesCLI:
                 requested=self.requested_provider,
                 explicit_api_key=self._explicit_api_key,
                 explicit_base_url=self._explicit_base_url,
+                target_model=self.model or None,
             )
         except Exception as exc:
             _primary_exc = exc
